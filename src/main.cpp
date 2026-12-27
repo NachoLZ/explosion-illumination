@@ -25,7 +25,7 @@ double test_from = -1;  // when the preview starts
 bool resumed;  // first frame after a pause: what had already exploded does not flash
 std::vector<Blast> blasts;
 // The title's lights are in physical units: 20,000 is barely visible at 5 m, 2,000 is not.
-constexpr float FIRE_POWER = 40000, BLAST_POWER = 400000;
+constexpr float FIRE_POWER = 40000, BLAST_POWER = 200000;
 const float STRENGTH[] = {0.25f, 0.5f, 1, 2, 4, 8};
 
 double now() {
