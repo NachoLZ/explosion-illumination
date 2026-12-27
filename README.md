@@ -6,8 +6,6 @@ A mod for PengVIn (`rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b`) that makes explosions an
 - **Fires:** a flickering light on burning vehicles and areas.
 - **Cutscenes:** left alone unless you turn on *Also in cutscenes*.
 
-**Early version.** The lights show in the title; detection of real explosions and fires has only been tested in a simulated host so far. Please report what you see.
-
 ## Install
 
 1. In the PengVIn launcher, open **Mods** and add this repository's link as a source.
