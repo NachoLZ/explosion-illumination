@@ -1,6 +1,6 @@
 name = "Explosion Illumination"
-version = "0.5.0"
+version = "0.6.2"
 author = "NachoLZ"
-description = "Explosions and fire light up their surroundings. Gameplay only by default, with an option for cutscenes."
+description = "Explosions and fire light up the ground, trees, walls and vehicles around them, keeping the original look of the flames. Works in gameplay, with an option for cutscenes. Change it or test it in Pause > Settings > PengVIn > Mods."
 library = "libexplosion_illumination.so"
 enabled = false

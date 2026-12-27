@@ -27,7 +27,7 @@ std::vector<Blast> blasts;
 // The title's lights are in physical units: 20,000 is barely visible at 5 m, 2,000 is not.
 // Much more than this and auto exposure darkens the scene and the flames themselves.
 // Colours are linear, measured from the title's own flames.
-constexpr float FIRE_POWER = 700, BLAST_POWER = 20000;
+constexpr float FIRE_POWER = 340, BLAST_POWER = 10000;
 const float STRENGTH[] = {0.25f, 0.5f, 1, 2, 4, 8};
 
 double now() {
@@ -171,12 +171,27 @@ bool blast_light(const Vec &at, float age, float strength) {
     light({at.x, at.y, at.z + 0.6f}, 255, int(68 + 24 * fade), int(20 + 8 * fade), 28, BLAST_POWER * strength * fade);
     return true;
 }
-// Faint, and high enough not to burn a white spot into the ground: the title lights big fires itself.
-void fire_light(const Vec &at, int flames, double t, float strength) {
+// A fire's power: next to nothing for the one to three flames of a burning engine, FIRE_POWER for
+// the 18 or so of a whole car. It follows the flames over about a second, so that it never jumps.
+float fire_power(const Fire &fire, double t) {
+    struct Known { Vec at; double seen; float power; };
+    static std::vector<Known> known;
+    known.erase(std::remove_if(known.begin(), known.end(), [&](const Known &k) { return t - k.seen > 1; }), known.end());
+    const float target = FIRE_POWER * powf(float(std::min(fire.count, 18)) / 18, 1.6f);
+    for (Known &k : known)
+        if (dist2(k.at, fire.at) < 16) {
+            k.power += (target - k.power) * (1 - expf(-float(t - k.seen)));
+            k.at = fire.at, k.seen = t;
+            return k.power;
+        }
+    if (known.size() < 64) known.push_back({fire.at, t, 0});
+    return 0;
+}
+// High enough not to burn a white spot into the ground.
+void fire_light(const Vec &at, float power, double t, float strength) {
     float seed = at.x * 1.7f + at.y * 2.3f, s = float(fmod(t, 1000));
     float flicker = 1 + 0.10f * sinf(s * 11 + seed) + 0.07f * sinf(s * 23.7f + seed * 2);
-    float size = std::min(sqrtf(float(flames)), 1.6f);
-    light({at.x, at.y, at.z + 1.2f}, 255, 70, 21, 9 + 2 * size, FIRE_POWER * strength * size * flicker);
+    light({at.x, at.y, at.z + 1.2f}, 255, 70, 21, 3 + 9 * sqrtf(power / FIRE_POWER), power * strength * flicker);
 }
 // An explosion's light, six metres ahead of the camera.
 size_t preview(double t, const Vec &cam, float strength) {
@@ -212,6 +227,7 @@ uint32_t update() {
     const float reach = float(cfg.get_float(cfg.ctx, c_range));
     const float strength = STRENGTH[std::min<uint32_t>(cfg.get_choice(cfg.ctx, c_power), 5)];
     size_t used = 0;
+    int flames = 0;
     used += preview(t, cam, strength);
     find_blasts(cam, reach, t);
     for (const Blast &b : blasts)
@@ -219,15 +235,18 @@ uint32_t update() {
     if (cfg.get_bool(cfg.ctx, c_fire))
         for (const Fire &f : find_fires(cam, reach)) {
             if (used >= MAX_LIGHTS) break;
-            fire_light(f.at, f.count, t, strength);
+            const float power = fire_power(f, t);
+            if (power <= 0) continue;
+            fire_light(f.at, power, t, strength);
+            flames = std::max(flames, f.count);
             ++used;
         }
     resumed = false;
     static double next_log = 0;
     if (used && t > next_log) {
-        next_log = t + 10;
+        next_log = t + 2;
         char line[128];
-        snprintf(line, sizeof line, "lights: %zu (intensity x%g)", used, strength);
+        snprintf(line, sizeof line, "lights: %zu, flames: %d (intensity x%g)", used, flames, strength);
         pengvin::log(line);
     }
     return 0;
