@@ -16,16 +16,18 @@ constexpr size_t MAX_LIGHTS = 10;
 
 struct Vec { float x, y, z; };
 struct Blast { uint64_t id; Vec at; double born; };
-struct Fire { Vec at; int count; };
 
-pengvin_config_id_t c_on, c_blast, c_fire, c_cutscenes, c_power, c_range;
+struct Fire { Vec at; int count; };
+pengvin_config_id_t c_on, c_fire, c_cutscenes, c_power, c_range;
 uint64_t n_light, n_cutscene, n_switch, n_loading, n_cam, n_rot, n_closest;
 bool known_build;
 double test_from = -1;  // when the preview starts
 bool resumed;  // first frame after a pause: what had already exploded does not flash
 std::vector<Blast> blasts;
 // The title's lights are in physical units: 20,000 is barely visible at 5 m, 2,000 is not.
-constexpr float FIRE_POWER = 40000, BLAST_POWER = 200000;
+// Much more than this and auto exposure darkens the scene and the flames themselves.
+// Colours are linear, measured from the title's own flames.
+constexpr float FIRE_POWER = 700, BLAST_POWER = 20000;
 const float STRENGTH[] = {0.25f, 0.5f, 1, 2, 4, 8};
 
 double now() {
@@ -50,10 +52,42 @@ bool flag(uint64_t hash) {
     uint64_t out[4]{};
     return !pengvin::invoke(hash, {}, out) || (out[0] & 0xFF);
 }
-void light(const Vec &p, int r, int g, int b, float range, float power) {
+// The title's lights of this frame, 0x3D0 bytes each: position, range +0x40, intensity +0x44, flags +0x7C.
+constexpr uintptr_t LIGHTS = 0x6B52050, LIGHT_COUNT = 0x88CD814;
+constexpr uint32_t NO_SMOKE = 1u << 23;  // light surfaces only: in smoke the light itself shows as a glowing ball
+// Sets the flag on the light just added, and only if that entry is certainly ours.
+bool hide_source(const Vec &p, float range, float power, int32_t before) {
+    int32_t count = 0;
+    uint64_t list = 0;
+    if (before < 0 || !read(pengvin::host->title_base + LIGHT_COUNT, &count) || count != before + 1 || count > 0x180 ||
+        !read(pengvin::host->title_base + LIGHTS, &list))
+        return false;
+    list += uint64_t(before) * 0x3D0;
+    Vec at;
+    float r = 0, i = 0;
+    uint32_t flags = 0;
+    if (!read(list, &at) || !read(list + 0x40, &r) || !read(list + 0x44, &i) || !read(list + 0x7C, &flags) ||
+        dist2(at, p) > 0.01f || r != range || i != power || !(flags & 0x10))
+        return false;
+    flags |= NO_SMOKE;
+    return pengvin::host->memory.write(list + 0x7C, reinterpret_cast<const uint8_t *>(&flags), sizeof flags);
+}
+void add_light(const Vec &p, int r, int g, int b, float range, float power, bool smoke) {
     uint64_t out[4]{};
+    int32_t before = -1;
+    if (known_build && !smoke) read(pengvin::host->title_base + LIGHT_COUNT, &before);
     pengvin::invoke(n_light, {xy(p), pengvin::cell(p.z), uint64_t(r), uint64_t(g), uint64_t(b),
                               pengvin::cell(range), pengvin::cell(power)}, out);
+    if (smoke) return;
+    const bool hidden = hide_source(p, range, power, before);
+    static int logged = 0;
+    if (logged < 3) ++logged, pengvin::log(hidden ? "light added, smoke flag set" : "light added, smoke flag NOT set");
+}
+// Most of the light skips smoke. A fainter one, under the ground so that it is never seen, tints it from below.
+constexpr float SMOKE_SHARE = 0.2f, SMOKE_DEPTH = 2;
+void light(const Vec &p, int r, int g, int b, float range, float power) {
+    add_light(p, r, g, b, range, power * (1 - SMOKE_SHARE), false);
+    add_light({p.x, p.y, p.z - SMOKE_DEPTH}, r, g, b, range, power * SMOKE_SHARE, true);
 }
 
 // A title pool: one bit per used slot, items back to back.
@@ -114,6 +148,7 @@ void find_blasts(const Vec &cam, float reach, double t) {
         Vec at;
         if (!id || !read(id, &type) || !read(id + 0x111C, &delay) || delay != 0 || !read(id + 0x60, &at) || !good(at))
             continue;
+        if (type == 57) continue;  // a broken street light: sparks, no fire
         bool seen = false;
         for (Blast &b : blasts) seen |= b.id == id && dist2(b.at, at) < 4;
         if (seen || dist2(at, cam) > reach * reach) continue;
@@ -133,23 +168,23 @@ void find_blasts(const Vec &cam, float reach, double t) {
 bool blast_light(const Vec &at, float age, float strength) {
     if (age > 2.5f) return false;
     float fade = age < 0.12f ? 1 : expf(-(age - 0.12f) / 0.45f);
-    light({at.x, at.y, at.z + 1.5f}, 255, int(110 + 70 * fade), int(35 + 60 * fade), 40, BLAST_POWER * strength * fade);
+    light({at.x, at.y, at.z + 0.6f}, 255, int(68 + 24 * fade), int(20 + 8 * fade), 28, BLAST_POWER * strength * fade);
     return true;
 }
+// Faint, and high enough not to burn a white spot into the ground: the title lights big fires itself.
 void fire_light(const Vec &at, int flames, double t, float strength) {
     float seed = at.x * 1.7f + at.y * 2.3f, s = float(fmod(t, 1000));
     float flicker = 1 + 0.10f * sinf(s * 11 + seed) + 0.07f * sinf(s * 23.7f + seed * 2);
-    float size = std::min(sqrtf(float(flames)), 3.f);
-    light({at.x, at.y, at.z + 0.7f}, 255, 120, 38, 12 + 4 * size, FIRE_POWER * strength * size * flicker);
+    float size = std::min(sqrtf(float(flames)), 1.6f);
+    light({at.x, at.y, at.z + 1.2f}, 255, 70, 21, 9 + 2 * size, FIRE_POWER * strength * size * flicker);
 }
-
-// An explosion and then ten seconds of fire, six metres ahead of the camera.
+// An explosion's light, six metres ahead of the camera.
 size_t preview(double t, const Vec &cam, float strength) {
     static Vec at;
     static bool placed = false;
     const float age = float(t - test_from);
     if (test_from < 0 || age < 0) { placed = false; return 0; }
-    if (age > 12) { test_from = -1; return 0; }
+    if (age > 3) { test_from = -1; return 0; }
     if (!placed) {
         uint64_t out[4]{};
         Vec rot{};
@@ -160,9 +195,7 @@ size_t preview(double t, const Vec &cam, float strength) {
         placed = true;
         pengvin::notify("Explosion Illumination  /  Preview", 3000);
     }
-    size_t used = blast_light(at, age, strength);
-    fire_light(at, 3, t, strength);
-    return used + 1;
+    return blast_light(at, age, strength);
 }
 
 uint32_t update() {
@@ -180,25 +213,21 @@ uint32_t update() {
     const float strength = STRENGTH[std::min<uint32_t>(cfg.get_choice(cfg.ctx, c_power), 5)];
     size_t used = 0;
     used += preview(t, cam, strength);
-    if (cfg.get_bool(cfg.ctx, c_blast)) {
-        find_blasts(cam, reach, t);
-        for (const Blast &b : blasts) {
-            if (used < MAX_LIGHTS && blast_light(b.at, float(t - b.born), strength)) ++used;
-        }
-    }
-    resumed = false;
-    size_t fires = 0;
+    find_blasts(cam, reach, t);
+    for (const Blast &b : blasts)
+        if (used < MAX_LIGHTS && blast_light(b.at, float(t - b.born), strength)) ++used;
     if (cfg.get_bool(cfg.ctx, c_fire))
         for (const Fire &f : find_fires(cam, reach)) {
             if (used >= MAX_LIGHTS) break;
             fire_light(f.at, f.count, t, strength);
-            ++used, ++fires;
+            ++used;
         }
+    resumed = false;
     static double next_log = 0;
     if (used && t > next_log) {
         next_log = t + 10;
         char line[128];
-        snprintf(line, sizeof line, "lights: %zu (fires %zu, intensity x%g)", used, fires, strength);
+        snprintf(line, sizeof line, "lights: %zu (intensity x%g)", used, strength);
         pengvin::log(line);
     }
     return 0;
@@ -216,9 +245,9 @@ extern "C" bool explosion_illumination_entry(const pengvin_host_api_t *host, pen
     n_cutscene = native("ANIMSCENE::_IS_CUTSCENE_PLAYING");
     n_switch = native("STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS");
     n_loading = native("DLC::GET_IS_LOADING_SCREEN_ACTIVE");
+    n_closest = native("FIRE::GET_CLOSEST_FIRE_POS");
     n_cam = native("CAMERA::GET_FINAL_RENDERED_CAM_COORD");
     n_rot = native("CAMERA::GET_FINAL_RENDERED_CAM_ROT");
-    n_closest = native("FIRE::GET_CLOSEST_FIRE_POS");
     known_build = host->title_timestamp == BUILD;
     if (!n_light || !n_cutscene || !n_switch || !n_loading || !n_cam) {
         pengvin::log("this build of the title lacks functions the mod needs; not starting");
@@ -226,13 +255,12 @@ extern "C" bool explosion_illumination_entry(const pengvin_host_api_t *host, pen
     }
     const auto &c = host->config;
     c_on = c.register_bool(c.ctx, utf8("enabled"), utf8("Explosion Illumination"), utf8("Explosions and fire light up their surroundings."), true, nullptr, 0);
-    c_blast = c.register_bool(c.ctx, utf8("explosions"), utf8("Explosions"), utf8("A flash of light on every explosion."), true, nullptr, 0);
-    c_fire = c.register_bool(c.ctx, utf8("fires"), utf8("Fires"), utf8("Flickering light on burning vehicles and areas."), true, nullptr, 0);
+    c_fire = c.register_bool(c.ctx, utf8("fires"), utf8("Fires"), utf8("A faint flicker around burning things."), true, nullptr, 0);
     c_cutscenes = c.register_bool(c.ctx, utf8("cutscenes"), utf8("Also in cutscenes"), utf8("Keep the light on during cutscenes too. Off by default: it can change how scenes were lit."), false, nullptr, 0);
     const pengvin_utf8_t levels[] = {utf8("x0.25"), utf8("x0.5"), utf8("x1"), utf8("x2"), utf8("x4"), utf8("x8")};
     c_power = c.register_choice(c.ctx, utf8("strength"), utf8("Intensity"), utf8("Raise it if the light is hard to see, lower it if the picture is blown out."), levels, 6, 2, nullptr, 0);
     c_range = c.register_float(c.ctx, utf8("max_distance"), utf8("Max distance"), utf8("Metres from the camera."), 120, 30, 300, 10, nullptr, 0);
-    c.register_button(c.ctx, utf8("test_light"), utf8("Test light"), utf8("Go back to the title within 4 seconds: an explosion and then fire light ahead of you."), on_test, 0);
+    c.register_button(c.ctx, utf8("test_light"), utf8("Test light"), utf8("Go back to the title within 4 seconds: an explosion's light ahead of you."), on_test, 0);
     pengvin::log(known_build ? "ready" : "unknown title build: only the closest fire is lit, no explosions");
     return true;
 }

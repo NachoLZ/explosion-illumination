@@ -2,41 +2,63 @@
 
 A mod for PengVIn (`rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b`) that makes explosions and fire light up what is around them.
 
-- **Explosions:** a warm flash that fades in a couple of seconds.
-- **Fires:** a flickering light on burning vehicles and areas.
+- **Explosions:** a warm flash on the ground, walls and vehicles nearby, gone in about two seconds.
+- **Fires:** a faint flicker around burning things, soft enough to keep the original look of the flames.
 - **Cutscenes:** left alone unless you turn on *Also in cutscenes*.
 
 ## Install
 
-1. In the PengVIn launcher, open **Mods** and add this repository's link as a source.
-2. Install **Explosion Illumination** and switch it on.
-3. Start the title.
+You need PengVIn, plus Rust and a C++ compiler, because PengVIn builds the mod on your computer:
 
-Building needs Rust and a C++ compiler (`g++`).
+- Arch, CachyOS: `sudo pacman -S --needed rustup gcc` and then `rustup default stable`
+- Ubuntu, Debian: `sudo apt install g++ curl` and then Rust from <https://rustup.rs>
+
+Then, with the title closed:
+
+1. Open the PengVIn launcher and go to **Mods → Browse → Sources**.
+2. In **Source link**, paste `https://github.com/NachoLZ/explosion-illumination` and press **Add**, then **Done**.
+3. Find **Explosion Illumination** in the list and install it.
+4. In **Mods → Installed**, switch it on.
+5. Start the title.
+
+To check that it works, open **Pause → Settings → PengVIn → Mods → Explosion Illumination**, press **Test light** and go back to the title within 4 seconds.
+
+### Install by hand
+
+```
+git clone https://github.com/NachoLZ/explosion-illumination
+cd explosion-illumination
+./build.sh
+```
+
+This builds the mod and copies it into `~/.local/share/PengVIn/mods`. Switch it on in the launcher.
+
+### Uninstall
+
+Remove it in **Mods → Installed**, or delete `~/.local/share/PengVIn/mods/explosion-illumination`.
 
 ## Settings
 
-In **Pause → Settings → PengVIn → Mods**, applied live:
+In **Pause → Settings → PengVIn → Mods → Explosion Illumination**, applied live:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Explosion Illumination | On | The whole mod |
-| Explosions | On | Flash on every explosion |
-| Fires | On | Light on burning things |
+| Fires | On | A faint light around burning things |
 | Also in cutscenes | Off | Keep the lights in cutscenes |
-| Intensity | x1 | Raise it if the light is hard to see |
-| Max distance | 120 m | How far from the camera fires are lit |
-| Test light | | Shows an explosion and then fire light ahead of you |
+| Intensity | x1 | Strength of all the lights |
+| Max distance | 120 m | How far from the camera things are lit |
+| Test light | | Shows an explosion's light ahead of you |
 
 ## Known limits
 
 - The lights cast no shadows, so they can pass through walls.
-- At most 10 lights at once.
+- At most 10 explosions and fires are lit at once.
 - An explosion without fire may also flash orange. Its type number is in the mod's log: please report it.
 - Made for title build 1.0.2.1. On another build only the closest fire is lit.
 
-The mod only reads title memory. It does not touch saves or the title's settings.
+The only title memory it writes is a flag on its own lights, which last one frame. It does not touch saves or the title's settings.
 
-## Licence
+## License
 
-MIT. `include/` holds PengVIn's mod headers, also MIT, © 2026 PengVIn contributors.
+MIT, by NachoLZ.
