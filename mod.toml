@@ -1,0 +1,6 @@
+name = "Explosion Illumination"
+version = "0.3.0"
+author = "NachoLZ"
+description = "Explosions and fire light up their surroundings. Gameplay only by default, with an option for cutscenes."
+library = "libexplosion_illumination.so"
+enabled = false
